@@ -1,155 +1,154 @@
 # auth_users
 
-Authentication and user management microservice for the GAZ platform.
+Микросервис аутентификации и управления пользователями платформы GAZ.
 
-## Overview
+## Описание
 
-Handles the full authentication lifecycle — registration with email verification, login with brute-force protection, JWT issuance, password reset via email, and user profile management. Exposes both REST and gRPC interfaces so other services can validate tokens and fetch user info without a round-trip through HTTP.
+Реализует полный цикл аутентификации: регистрация с подтверждением email, вход с защитой от брутфорса, выдача JWT-токенов, сброс пароля по ссылке, управление профилем. Предоставляет REST и gRPC интерфейсы — другие сервисы валидируют токены и получают данные пользователя через gRPC без обращения к базе данных.
 
-## Architecture
+## Архитектура
 
-The service runs four servers concurrently:
+Сервис запускает четыре сервера одновременно:
 
-| Server | Protocol | Purpose |
-|--------|----------|---------|
-| Auth REST | HTTP | Register, login, email verify, password reset |
-| User REST | HTTP | Profile reads and updates |
-| Auth gRPC | gRPC | Token validation (used by downstream services) |
-| User gRPC | gRPC | User info lookup (used by `rooms` service) |
+| Сервер | Протокол | Назначение |
+|--------|----------|------------|
+| Auth REST | HTTP | Регистрация, вход, верификация email, сброс пароля |
+| User REST | HTTP | Профиль пользователя, обновление данных |
+| Auth gRPC | gRPC | Валидация JWT-токенов для других сервисов |
+| User gRPC | gRPC | Получение данных пользователя (верификация, подписка) |
 
-All servers shut down gracefully on `SIGTERM` / `SIGINT`.
+Все серверы завершают работу корректно (graceful shutdown) по сигналам `SIGTERM` / `SIGINT`.
 
-## Tech Stack
+## Технологии
 
-- **Go 1.25** — standard library `log/slog` for structured logging
-- **Gin** — HTTP routing
-- **gRPC** — internal service communication
-- **PostgreSQL** + **pgx/v5** — connection pool, migrations via `golang-migrate`
-- **Redis** — login rate limiting and brute-force attempt counters
-- **JWT (golang-jwt/v5)** — stateless access tokens
-- **bcrypt** — password hashing
-- **SMTP** — email verification and password reset links
-- **Background worker** — hourly cleanup of expired `email_verifications` and `password_resets` rows
+- **Go 1.25** — структурированные логи через стандартный `log/slog`
+- **Gin** — HTTP-роутинг
+- **gRPC** — межсервисное взаимодействие
+- **PostgreSQL** + **pgx/v5** — пул соединений, миграции через `golang-migrate`
+- **Redis** — ограничение частоты входа и счётчики брутфорса
+- **JWT** (golang-jwt/v5) — stateless токены доступа
+- **bcrypt** — хэширование паролей
+- **SMTP** — отправка писем верификации и сброса пароля
+- **Фоновый воркер** — каждый час очищает просроченные записи `email_verifications` и `password_resets`
 
-## Project Structure
+## Структура проекта
 
 ```
 auth_users/
 ├── cmd/
-│   ├── app/            # entrypoint
-│   └── migrator/       # standalone DB migrator
+│   ├── app/            # точка входа
+│   └── migrator/       # запуск миграций
 ├── internal/
-│   ├── app/            # wires all four servers together
-│   │   ├── grpcapp/    # gRPC server launchers
-│   │   └── restapp/    # REST server launchers
-│   ├── config/         # env-based config with validation
-│   ├── core/           # domain errors and DTOs
+│   ├── app/            # сборка и запуск всех четырёх серверов
+│   │   ├── grpcapp/    # запуск gRPC серверов
+│   │   └── restapp/    # запуск REST серверов
+│   ├── config/         # конфигурация через переменные окружения
+│   ├── core/           # доменные ошибки и DTO
 │   ├── infrastructure/
-│   │   ├── email/      # SMTP client
-│   │   └── redis/      # Redis client
-│   ├── jwt/            # token generation and parsing
-│   ├── middleware/     # auth middleware
-│   ├── repository/     # PostgreSQL queries
+│   │   ├── email/      # SMTP клиент
+│   │   └── redis/      # Redis клиент
+│   ├── jwt/            # генерация и парсинг токенов
+│   ├── middleware/      # middleware аутентификации
+│   ├── repository/     # запросы к PostgreSQL
 │   ├── service/
-│   │   ├── auth/       # registration, login, email flow
-│   │   ├── user/       # profile management
-│   │   └── jwt/        # token validation service
+│   │   ├── auth/       # регистрация, вход, email-flow
+│   │   ├── user/       # управление профилем
+│   │   └── jwt/        # сервис валидации токенов
 │   ├── transport/
-│   │   ├── auth/       # auth REST + gRPC handlers
-│   │   └── user/       # user REST + gRPC handlers
-│   └── worker/         # background cleanup worker
-└── migrations/         # SQL up/down migrations
+│   │   ├── auth/       # REST + gRPC обработчики аутентификации
+│   │   └── user/       # REST + gRPC обработчики пользователя
+│   └── worker/         # фоновый воркер очистки
+└── migrations/         # SQL миграции (up/down)
 ```
 
 ## API
 
 ### Auth REST
 
-| Method | Path | Auth | Description |
-|--------|------|------|-------------|
-| `POST` | `/register` | — | Register; sends verification email |
-| `POST` | `/login` | — | Login; returns JWT |
-| `GET` | `/verify?token=` | — | Confirm email address |
-| `POST` | `/forgot-password` | — | Request password reset email |
-| `GET` | `/reset-password?token=` | — | HTML reset form |
-| `POST` | `/reset-password` | — | Submit new password |
+| Метод | Путь | Авторизация | Описание |
+|-------|------|-------------|----------|
+| `POST` | `/register` | — | Регистрация; отправляет письмо верификации |
+| `POST` | `/login` | — | Вход; возвращает JWT |
+| `GET` | `/verify?token=` | — | Подтверждение email |
+| `POST` | `/forgot-password` | — | Запрос письма сброса пароля |
+| `GET` | `/reset-password?token=` | — | HTML-форма смены пароля |
+| `POST` | `/reset-password` | — | Отправка нового пароля |
 
 ### User REST
 
-| Method | Path | Auth | Description |
-|--------|------|------|-------------|
-| `GET` | `/user/me` | Bearer JWT | Get own profile |
-| `GET` | `/user/:id` | Bearer JWT | Get public profile by ID |
-| `PATCH` | `/nickname` | Bearer JWT | Update nickname |
-| `PATCH` | `/avatar` | Bearer JWT | Update avatar URL |
-| `POST` | `/avatar-upload` | Bearer JWT | Upload avatar file |
-| `PATCH` | `/password` | Bearer JWT | Change password |
-| `PATCH` | `/bio` | Bearer JWT | Update bio |
+| Метод | Путь | Авторизация | Описание |
+|-------|------|-------------|----------|
+| `GET` | `/user/me` | Bearer JWT | Свой профиль |
+| `GET` | `/user/:id` | Bearer JWT | Публичный профиль по ID |
+| `PATCH` | `/nickname` | Bearer JWT | Обновить никнейм |
+| `PATCH` | `/avatar` | Bearer JWT | Обновить URL аватара |
+| `POST` | `/avatar-upload` | Bearer JWT | Загрузить аватар |
+| `PATCH` | `/password` | Bearer JWT | Сменить пароль |
+| `PATCH` | `/bio` | Bearer JWT | Обновить bio |
 
 ### gRPC
 
-Both services are defined in [ProtosGaz](https://github.com/GoSMRiST/protosGaz):
+Контракты описаны в [ProtosGaz](https://github.com/GoSMRiST/protosGaz):
 
-- **Token service** — `ValidateToken(token) → user_id` — used by all downstream services to authenticate requests without touching the DB
-- **User service** — `GetUserInfo(user_id) → verified, subscription` — used by `rooms` to check email verification and subscription tier before creating a room
+- **Token сервис** — `ValidateToken(token) → user_id` — валидация JWT без обращения к БД
+- **User сервис** — `GetUserInfo(user_id) → verified, subscription` — проверка верификации и уровня подписки
 
-## Authentication Flow
+## Поток аутентификации
 
 ```
-Client → POST /register → save unverified user → send email with token
-Client → GET /verify?token= → mark user as verified → 200 OK
-Client → POST /login → check password (bcrypt) → check Redis rate limit → issue JWT
-JWT → downstream services call gRPC ValidateToken → get user_id
+POST /register → сохранить неверифицированного пользователя → отправить письмо с токеном
+GET /verify?token= → создать пользователя → 200 OK
+POST /login → проверить пароль (bcrypt) → проверить Redis rate limit → выдать JWT
+JWT → другие сервисы вызывают gRPC ValidateToken → получают user_id
 ```
 
-**Brute-force protection:** failed login attempts are tracked in Redis per email. After the threshold is exceeded the account is temporarily locked.
+**Защита от брутфорса:** неудачные попытки входа считаются в Redis по email. После превышения порога аккаунт временно блокируется.
 
-## Configuration
+## Конфигурация
 
-Copy `internal/config/config.env.example` to `internal/config/config.env` and fill in the values. In production, supply environment variables directly — the `.env` file is ignored if variables are already set.
+Заполни `internal/config/config.env`. В продакшене переменные передаются через окружение — файл `.env` игнорируется если переменные уже заданы.
 
-| Variable | Description |
-|----------|-------------|
-| `REST_AUTH_HOST_ADDRESS` | Auth REST listen address (e.g. `:8081`) |
-| `REST_USER_HOST_ADDRESS` | User REST listen address (e.g. `:8082`) |
-| `GRPC_AUTH_PORT` | Auth gRPC port (e.g. `:9091`) |
-| `GRPC_USER_PORT` | User gRPC port (e.g. `:9092`) |
-| `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` | PostgreSQL connection |
-| `REDIS_ADDRESS` / `REDIS_PASSWORD` / `REDIS_DB` | Redis connection |
-| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` | Email sending |
-| `APP_URL` | Base URL used in verification/reset links |
-| `JWT_SECRET` | HMAC secret for signing tokens |
-| `TOKEN_TTL` | Token lifetime (e.g. `24h`) |
-| `SERV_TIMEOUT` | Graceful shutdown timeout (default `5s`) |
+| Переменная | Описание |
+|------------|----------|
+| `REST_AUTH_HOST_ADDRESS` | Адрес Auth REST сервера (например `:8080`) |
+| `REST_USER_HOST_ADDRESS` | Адрес User REST сервера (например `:8081`) |
+| `GRPC_AUTH_PORT` | Порт Auth gRPC (например `50051`) |
+| `GRPC_USER_PORT` | Порт User gRPC (например `50052`) |
+| `DB_HOST` / `DB_PORT` / `DB_USER` / `DB_PASSWORD` / `DB_NAME` | Подключение к PostgreSQL |
+| `REDIS_ADDRESS` / `REDIS_PASSWORD` / `REDIS_DB` | Подключение к Redis |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` | Отправка писем |
+| `APP_URL` | Базовый URL для ссылок в письмах |
+| `JWT_SECRET` | HMAC-секрет для подписи токенов |
+| `TOKEN_TTL` | Время жизни токена (например `24h`) |
+| `SERV_TIMEOUT` | Таймаут graceful shutdown (по умолчанию `5s`) |
 | `LOG_LEVEL` | `local` / `dev` / `prod` |
 
-## Database Migrations
+## Миграции
 
 ```bash
 go run ./cmd/migrator
 ```
 
-Migrations live in `migrations/` and run in order. Each migration has an `up` and `down` file.
+Миграции находятся в `migrations/`, выполняются по порядку. Каждая миграция имеет файлы `up` и `down`.
 
-## Running Locally
+## Запуск локально
 
 ```bash
-# 1. Start dependencies
-docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=secret postgres:16
+# 1. Запустить зависимости
+docker run -d -p 5432:5432 -e POSTGRES_USER=user -e POSTGRES_PASSWORD=pass -e POSTGRES_DB=users postgres:16
 docker run -d -p 6379:6379 redis:7
 
-# 2. Configure
-cp internal/config/config.env.example internal/config/config.env
-# edit config.env
+# 2. Заполнить конфиг
+# отредактировать internal/config/config.env
 
-# 3. Migrate
+# 3. Применить миграции
 go run ./cmd/migrator
 
-# 4. Run
+# 4. Запустить
 go run ./cmd/app
 ```
 
-## Build
+## Сборка
 
 ```bash
 go build -o auth_users ./cmd/app

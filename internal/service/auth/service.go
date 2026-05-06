@@ -158,7 +158,9 @@ func (s *AuthService) Register(ctx context.Context, user *dto.RegisterRequest) e
 		return err
 	}
 
-	_ = s.email.SendVerification(user.Email, token)
+	if err := s.email.SendVerification(user.Email, token); err != nil {
+		s.log.Error("Register: failed to send verification email", "err", err)
+	}
 
 	return nil
 }
